@@ -13,8 +13,24 @@ const formulaire = document.getElementById("form-recherche");
 const reinitialiser = document.getElementById("reinitialiser");
 
 // Récupérer les livres depuis FastAPI
-async function recupererLivres(motCle = "") {
-    const url = `${API_URL}/search?q=${encodeURIComponent(motCle)}`;
+
+async function recupererLivres(
+    motCle = "",
+    categorieChoisie = "",
+    prixMaximum = "",
+    noteMinimum = 0
+) {
+    const parametres = new URLSearchParams();
+
+    parametres.set("q", motCle);
+    parametres.set("categorie", categorieChoisie);
+    parametres.set("note_min", noteMinimum);
+
+    if (prixMaximum !== "") {
+        parametres.set("prix_max", prixMaximum);
+    }
+
+    const url = `${API_URL}/search?${parametres.toString()}`;
 
     const reponse = await fetch(url);
 
@@ -26,6 +42,7 @@ async function recupererLivres(motCle = "") {
 
     return donnees.resultats;
 }
+
 
 // Charger les catégories
 async function chargerCategories() {
@@ -89,31 +106,19 @@ function afficherLivres(resultats) {
 // Rechercher et filtrer les livres
 let numeroRecherche = 0;
 
+
 async function filtrerLivres() {
     const numero = ++numeroRecherche;
 
     try {
         nombreResultats.textContent = "Chargement...";
 
-        const motCle = recherche.value.trim();
-        const categorieChoisie = categorie.value;
-        const prixMaximum = prix.value === ""
-            ? Infinity
-            : Number(prix.value);
-        const noteMinimum = Number(note.value);
-
-        // Recherche effectuée par FastAPI
-        const livres = await recupererLivres(motCle);
-
-        // Filtres provisoires effectués en JavaScript
-        const resultats = livres.filter(livre => {
-            return (
-                (categorieChoisie === "" ||
-                 livre.categorie === categorieChoisie) &&
-                livre.prix <= prixMaximum &&
-                livre.note >= noteMinimum
-            );
-        });
+        const resultats = await recupererLivres(
+            recherche.value.trim(),
+            categorie.value,
+            prix.value,
+            Number(note.value)
+        );
 
         if (numero === numeroRecherche) {
             afficherLivres(resultats);
@@ -123,11 +128,14 @@ async function filtrerLivres() {
         if (numero !== numeroRecherche) return;
 
         console.error(erreur);
+
         nombreResultats.textContent = "Erreur de connexion";
+
         listeLivres.textContent =
-            "Impossible de récupérer les livres. Vérifiez que l'API est démarrée.";
+            "Impossible de récupérer les livres.";
     }
 }
+
 
 // Bouton de recherche
 formulaire.addEventListener("submit", evenement => {

@@ -4,6 +4,7 @@ from fastapi import HTTPException
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Query
 
 # Configuration Elasticsearch
 ELASTICSEARCH_URL = os.getenv(
@@ -85,26 +86,54 @@ def accueil():
 
 # Route de recherche des livres
 
+
 @app.get("/search")
-def rechercher(q: str = ""):
+def rechercher(
+    q: str = "",
+    categorie: str = "",
+    prix_max: float | None = Query(default=None, ge=0),
+    note_min: int = Query(default=0, ge=0, le=5)
+):
     mot_cle = q.strip()
 
     # Mode test : données fictives
     if MODE_TEST:
-        resultats = [
-            livre for livre in livres
-            if mot_cle.lower() in livre["titre"].lower()
-            or mot_cle.lower() in livre["categorie"].lower()
-        ]
+        resultats = []
+
+        for livre in livres:
+            texte_valide = (
+                mot_cle.lower() in livre["titre"].lower()
+                or mot_cle.lower() in livre["categorie"].lower()
+            )
+
+            categorie_valide = (
+                not categorie
+                or livre["categorie"] == categorie
+            )
+
+            prix_valide = (
+                prix_max is None
+                or livre["prix"] <= prix_max
+            )
+
+            note_valide = livre["note"] >= note_min
+
+            if (
+                texte_valide
+                and categorie_valide
+                and prix_valide
+                and note_valide
+            ):
+                resultats.append(livre)
 
         return {
             "total": len(resultats),
             "resultats": resultats
         }
 
-    # Mode réel : recherche Elasticsearch
+    # Recherche Elasticsearch
     if mot_cle:
-        requete = {
+        recherche_texte = {
             "multi_match": {
                 "query": mot_cle,
                 "fields": [
@@ -115,7 +144,32 @@ def rechercher(q: str = ""):
             }
         }
     else:
-        requete = {"match_all": {}}
+        recherche_texte = {"match_all": {}}
+
+    # Construction des filtres Elasticsearch
+    filtres = []
+
+    if categorie:
+        filtres.append({
+            "term": {"categorie.keyword": categorie}
+        })
+
+    if prix_max is not None:
+        filtres.append({
+            "range": {"prix": {"lte": prix_max}}
+        })
+
+    if note_min > 0:
+        filtres.append({
+            "range": {"note": {"gte": note_min}}
+        })
+
+    requete = {
+        "bool": {
+            "must": [recherche_texte],
+            "filter": filtres
+        }
+    }
 
     try:
         reponse = httpx.post(
