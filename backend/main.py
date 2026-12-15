@@ -1,13 +1,19 @@
-import os
-import httpx
-from fastapi import HTTPException
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi import Query
+import os
+import json
+import hashlib
 from collections import Counter
 
+import httpx
+import redis
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+
+
+# ==========================================
 # Configuration Elasticsearch
+# ==========================================
+
 ELASTICSEARCH_URL = os.getenv(
     "ELASTICSEARCH_URL",
     "http://localhost:9200"
@@ -20,7 +26,31 @@ ELASTICSEARCH_INDEX = os.getenv(
 
 MODE_TEST = os.getenv("MODE_TEST", "true").lower() == "true"
 
+
+# ==========================================
+# Configuration Redis
+# ==========================================
+
+REDIS_URL = os.getenv(
+    "REDIS_URL",
+    "redis://localhost:6379/0"
+)
+
+# Conservation du cache pendant 5 minutes
+CACHE_TTL = 300
+
+cache = redis.Redis.from_url(
+    REDIS_URL,
+    decode_responses=True,
+    socket_connect_timeout=1,
+    socket_timeout=1
+)
+
+
+# ==========================================
 # Création de notre API
+# ==========================================
+
 app = FastAPI(
     title="BookFinder API",
     description="Moteur de recherche de livres",
@@ -38,7 +68,11 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-# Données provisoires pour tester l'API
+
+# ==========================================
+# Données fictives pour le mode test
+# ==========================================
+
 livres = [
     {
         "titre": "La forêt mystérieuse",
@@ -79,14 +113,20 @@ livres = [
 ]
 
 
-# Vérifier que l'API fonctionne
+# ==========================================
+# Route d'accueil
+# ==========================================
+
 @app.get("/")
 def accueil():
-    return {"message": "Bienvenue sur l'API BookFinder"}
+    return {
+        "message": "Bienvenue sur l'API BookFinder"
+    }
 
 
-# Route de recherche des livres
-
+# ==========================================
+# Route de recherche
+# ==========================================
 
 @app.get("/search")
 def rechercher(
@@ -97,11 +137,44 @@ def rechercher(
 ):
     mot_cle = q.strip()
 
+    # Créer une clé unique pour chaque recherche
+    parametres = {
+        "q": mot_cle,
+        "categorie": categorie,
+        "prix_max": prix_max,
+        "note_min": note_min,
+        "mode_test": MODE_TEST,
+        "index": ELASTICSEARCH_INDEX
+    }
+
+    empreinte = hashlib.sha256(
+        json.dumps(parametres, sort_keys=True).encode()
+    ).hexdigest()
+
+    cle_cache = f"bookfinder:search:{empreinte}"
+
+    # Vérifier si la recherche existe déjà dans Redis
+    try:
+        resultat_cache = cache.get(cle_cache)
+
+        if resultat_cache is not None:
+            print("CACHE HIT", cle_cache, flush=True)
+            return json.loads(resultat_cache)
+
+        print("CACHE MISS", cle_cache, flush=True)
+
+    except redis.RedisError:
+        print("Redis indisponible", flush=True)
+
+    # ======================================
     # MODE TEST : données fictives
+    # ======================================
+
     if MODE_TEST:
         livres_filtres = []
 
         for livre in livres:
+
             texte_valide = (
                 mot_cle.lower() in livre["titre"].lower()
                 or mot_cle.lower() in livre["categorie"].lower()
@@ -117,111 +190,148 @@ def rechercher(
             if texte_valide and prix_valide and note_valide:
                 livres_filtres.append(livre)
 
-        # Compteurs par catégorie
+        # Compter les livres par catégorie
         compteurs = Counter(
             livre["categorie"]
             for livre in livres_filtres
         )
 
-        # Filtrer par catégorie
+        # Appliquer le filtre de catégorie
         resultats = [
             livre for livre in livres_filtres
             if not categorie or livre["categorie"] == categorie
         ]
 
-        return {
+        resultat = {
             "total": len(resultats),
             "resultats": resultats,
             "categories": dict(compteurs)
         }
 
+    # ======================================
     # MODE RÉEL : Elasticsearch
-    if mot_cle:
-        recherche_texte = {
-            "multi_match": {
-                "query": mot_cle,
-                "fields": [
-                    "titre^3",
-                    "description",
-                    "categorie"
-                ]
-            }
-        }
+    # ======================================
+
     else:
-        recherche_texte = {"match_all": {}}
 
-    # Filtres numériques
-    filtres = []
+        # Recherche plein texte
+        if mot_cle:
+            recherche_texte = {
+                "multi_match": {
+                    "query": mot_cle,
+                    "fields": [
+                        "titre^3",
+                        "description",
+                        "categorie"
+                    ]
+                }
+            }
 
-    if prix_max is not None:
-        filtres.append({
-            "range": {"prix": {"lte": prix_max}}
-        })
+        else:
+            recherche_texte = {"match_all": {}}
 
-    if note_min > 0:
-        filtres.append({
-            "range": {"note": {"gte": note_min}}
-        })
+        # Construction des filtres numériques
+        filtres = []
 
-    # Requête Elasticsearch
-    requete = {
-        "bool": {
-            "must": [recherche_texte],
-            "filter": filtres
-        }
-    }
+        if prix_max is not None:
+            filtres.append({
+                "range": {
+                    "prix": {
+                        "lte": prix_max
+                    }
+                }
+            })
 
-    # Agrégations par catégorie
-    corps_requete = {
-        "query": requete,
-        "size": 1000,
-        "track_total_hits": True,
-        "aggs": {
-            "categories": {
-                "terms": {
-                    "field": "categorie.keyword",
-                    "size": 100
+        if note_min > 0:
+            filtres.append({
+                "range": {
+                    "note": {
+                        "gte": note_min
+                    }
+                }
+            })
+
+        # Construction de la requête Elasticsearch
+        corps_requete = {
+            "query": {
+                "bool": {
+                    "must": [recherche_texte],
+                    "filter": filtres
+                }
+            },
+            "size": 1000,
+            "track_total_hits": True,
+            "aggs": {
+                "categories": {
+                    "terms": {
+                        "field": "categorie.keyword",
+                        "size": 100
+                    }
                 }
             }
         }
-    }
 
-    # Filtrer les résultats sans modifier les compteurs
-    if categorie:
-        corps_requete["post_filter"] = {
-            "term": {"categorie.keyword": categorie}
-        }
+        # Filtrer par catégorie sans modifier les compteurs
+        if categorie:
+            corps_requete["post_filter"] = {
+                "term": {
+                    "categorie.keyword": categorie
+                }
+            }
+
+        # Envoyer la requête à Elasticsearch
+        try:
+            reponse = httpx.post(
+                f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
+                json=corps_requete,
+                timeout=10.0
+            )
+
+            reponse.raise_for_status()
+            donnees = reponse.json()
+
+            # Récupérer les livres
+            resultats = [
+                document["_source"]
+                for document in donnees["hits"]["hits"]
+            ]
+
+            # Récupérer les compteurs par catégorie
+            compteurs = {
+                element["key"]: element["doc_count"]
+                for element in
+                donnees["aggregations"]["categories"]["buckets"]
+            }
+
+            resultat = {
+                "total": donnees["hits"]["total"]["value"],
+                "resultats": resultats,
+                "categories": compteurs
+            }
+
+        except httpx.HTTPError as erreur:
+            raise HTTPException(
+                status_code=503,
+                detail="Elasticsearch est indisponible."
+            ) from erreur
+
+    # ======================================
+    # Enregistrement dans le cache Redis
+    # ======================================
 
     try:
-        reponse = httpx.post(
-            f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
-            json=corps_requete,
-            timeout=10.0
+        cache.setex(
+            cle_cache,
+            CACHE_TTL,
+            json.dumps(resultat)
         )
 
-        reponse.raise_for_status()
-        donnees = reponse.json()
+        print("CACHE STORE", cle_cache, flush=True)
 
-        resultats = [
-            document["_source"]
-            for document in donnees["hits"]["hits"]
-        ]
+    except redis.RedisError:
+        print(
+            "Impossible de sauvegarder le cache",
+            flush=True
+        )
 
-        compteurs = {
-            element["key"]: element["doc_count"]
-            for element in donnees["aggregations"]["categories"]["buckets"]
-        }
-
-        return {
-            "total": donnees["hits"]["total"]["value"],
-            "resultats": resultats,
-            "categories": compteurs
-        }
-
-    except httpx.HTTPError as erreur:
-        raise HTTPException(
-            status_code=503,
-            detail="Elasticsearch est indisponible."
-        ) from erreur
-
-
+    return resultat
