@@ -8,6 +8,7 @@ import httpx
 import redis
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from difflib import SequenceMatcher
 
 
 # ==========================================
@@ -128,6 +129,26 @@ def accueil():
 # Route de recherche
 # ==========================================
 
+def correspondance_texte(recherche, texte):
+    recherche = recherche.lower().strip()
+    texte = texte.lower()
+
+    if recherche in texte:
+        return True
+
+    if len(recherche) < 3:
+        return False
+
+    for mot in texte.split():
+        similarite = SequenceMatcher(
+            None, recherche, mot
+        ).ratio()
+
+        if similarite >= 0.75:
+            return True
+
+    return False
+
 @app.get("/search")
 def rechercher(
     q: str = "",
@@ -151,7 +172,7 @@ def rechercher(
         json.dumps(parametres, sort_keys=True).encode()
     ).hexdigest()
 
-    cle_cache = f"bookfinder:search:{empreinte}"
+    cle_cache = f"bookfinder:search:v2:{empreinte}"
 
     # Vérifier si la recherche existe déjà dans Redis
     try:
@@ -176,8 +197,8 @@ def rechercher(
         for livre in livres:
 
             texte_valide = (
-                mot_cle.lower() in livre["titre"].lower()
-                or mot_cle.lower() in livre["categorie"].lower()
+                correspondance_texte(mot_cle, livre["titre"])
+                or correspondance_texte(mot_cle, livre["categorie"])
             )
 
             prix_valide = (
@@ -223,7 +244,8 @@ def rechercher(
                         "titre^3",
                         "description",
                         "categorie"
-                    ]
+                    ],
+                    "fuzziness": "AUTO"
                 }
             }
 
