@@ -1,43 +1,6 @@
 
-// Données fictives pour tester l'interface
-const livres = [
-    {
-        titre: "La forêt mystérieuse",
-        categorie: "Fantastique",
-        prix: 18.50,
-        note: 5
-    },
-    {
-        titre: "Voyage sur Mars",
-        categorie: "Science-fiction",
-        prix: 32.00,
-        note: 4
-    },
-    {
-        titre: "Un amour à Paris",
-        categorie: "Romance",
-        prix: 12.90,
-        note: 3
-    },
-    {
-        titre: "Le dernier royaume",
-        categorie: "Fantastique",
-        prix: 24.90,
-        note: 4
-    },
-    {
-        titre: "Le secret du manoir",
-        categorie: "Policier",
-        prix: 15.50,
-        note: 5
-    },
-    {
-        titre: "Au-delà des étoiles",
-        categorie: "Science-fiction",
-        prix: 29.90,
-        note: 5
-    }
-];
+// Adresse de notre API
+const API_URL = "http://localhost:8001";
 
 // Récupération des éléments HTML
 const listeLivres = document.getElementById("liste-livres");
@@ -49,8 +12,25 @@ const note = document.getElementById("note");
 const formulaire = document.getElementById("form-recherche");
 const reinitialiser = document.getElementById("reinitialiser");
 
-// Remplir automatiquement les catégories
-function chargerCategories() {
+// Récupérer les livres depuis FastAPI
+async function recupererLivres(motCle = "") {
+    const url = `${API_URL}/search?q=${encodeURIComponent(motCle)}`;
+
+    const reponse = await fetch(url);
+
+    if (!reponse.ok) {
+        throw new Error("Erreur de communication avec l'API");
+    }
+
+    const donnees = await reponse.json();
+
+    return donnees.resultats;
+}
+
+// Charger les catégories
+async function chargerCategories() {
+    const livres = await recupererLivres();
+
     const categories = [...new Set(
         livres.map(livre => livre.categorie)
     )].sort();
@@ -63,9 +43,9 @@ function chargerCategories() {
     });
 }
 
-// Afficher les livres
+// Afficher les résultats
 function afficherLivres(resultats) {
-    listeLivres.innerHTML = "";
+    listeLivres.replaceChildren();
 
     nombreResultats.textContent =
         `${resultats.length} livre(s) trouvé(s)`;
@@ -80,53 +60,73 @@ function afficherLivres(resultats) {
         const carte = document.createElement("article");
         carte.className = "livre";
 
-        carte.innerHTML = `
-            <div class="couverture">📖</div>
-            <h3>${livre.titre}</h3>
-            <p class="categorie">${livre.categorie}</p>
-            <p class="note">
-                ${"★".repeat(livre.note)}
-                ${"☆".repeat(5 - livre.note)}
-            </p>
-            <p class="prix">
-                ${livre.prix.toFixed(2)} £
-            </p>
-        `;
+        const couverture = document.createElement("div");
+        couverture.className = "couverture";
+        couverture.textContent = "📖";
 
+        const titre = document.createElement("h3");
+        titre.textContent = livre.titre;
+
+        const genre = document.createElement("p");
+        genre.className = "categorie";
+        genre.textContent = livre.categorie;
+
+        const evaluation = document.createElement("p");
+        evaluation.className = "note";
+        evaluation.textContent =
+            "★".repeat(livre.note) +
+            "☆".repeat(5 - livre.note);
+
+        const tarif = document.createElement("p");
+        tarif.className = "prix";
+        tarif.textContent = `${livre.prix.toFixed(2)} £`;
+
+        carte.append(couverture, titre, genre, evaluation, tarif);
         listeLivres.appendChild(carte);
     });
 }
 
 // Rechercher et filtrer les livres
-function filtrerLivres() {
-    const motCle = recherche.value.trim().toLowerCase();
-    const categorieChoisie = categorie.value;
-    const prixMaximum = prix.value === ""
-        ? Infinity
-        : Number(prix.value);
-    const noteMinimum = Number(note.value);
+let numeroRecherche = 0;
 
-    const resultats = livres.filter(livre => {
+async function filtrerLivres() {
+    const numero = ++numeroRecherche;
 
-        const titreValide =
-            livre.titre.toLowerCase().includes(motCle) ||
-            livre.categorie.toLowerCase().includes(motCle);
+    try {
+        nombreResultats.textContent = "Chargement...";
 
-        const categorieValide =
-            categorieChoisie === "" ||
-            livre.categorie === categorieChoisie;
+        const motCle = recherche.value.trim();
+        const categorieChoisie = categorie.value;
+        const prixMaximum = prix.value === ""
+            ? Infinity
+            : Number(prix.value);
+        const noteMinimum = Number(note.value);
 
-        const prixValide = livre.prix <= prixMaximum;
+        // Recherche effectuée par FastAPI
+        const livres = await recupererLivres(motCle);
 
-        const noteValide = livre.note >= noteMinimum;
+        // Filtres provisoires effectués en JavaScript
+        const resultats = livres.filter(livre => {
+            return (
+                (categorieChoisie === "" ||
+                 livre.categorie === categorieChoisie) &&
+                livre.prix <= prixMaximum &&
+                livre.note >= noteMinimum
+            );
+        });
 
-        return titreValide &&
-               categorieValide &&
-               prixValide &&
-               noteValide;
-    });
+        if (numero === numeroRecherche) {
+            afficherLivres(resultats);
+        }
 
-    afficherLivres(resultats);
+    } catch (erreur) {
+        if (numero !== numeroRecherche) return;
+
+        console.error(erreur);
+        nombreResultats.textContent = "Erreur de connexion";
+        listeLivres.textContent =
+            "Impossible de récupérer les livres. Vérifiez que l'API est démarrée.";
+    }
 }
 
 // Bouton de recherche
@@ -135,7 +135,7 @@ formulaire.addEventListener("submit", evenement => {
     filtrerLivres();
 });
 
-// Mise à jour automatique des résultats
+// Mise à jour des résultats
 recherche.addEventListener("input", filtrerLivres);
 categorie.addEventListener("change", filtrerLivres);
 prix.addEventListener("input", filtrerLivres);
@@ -148,9 +148,20 @@ reinitialiser.addEventListener("click", () => {
     prix.value = "";
     note.value = "0";
 
-    afficherLivres(livres);
+    filtrerLivres();
 });
 
-// Initialisation de la page
-chargerCategories();
-afficherLivres(livres);
+// Initialisation du site
+async function initialiser() {
+    try {
+        await chargerCategories();
+        await filtrerLivres();
+    } catch (erreur) {
+        console.error(erreur);
+        nombreResultats.textContent = "Erreur de connexion";
+        listeLivres.textContent =
+            "Impossible de joindre l'API BookFinder.";
+    }
+}
+
+initialiser();
