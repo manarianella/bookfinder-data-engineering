@@ -200,3 +200,108 @@ async function initialiser() {
 }
 
 initialiser();
+
+
+// ==========================================
+// Autocomplétion des recherches
+// ==========================================
+
+const zoneSuggestions = document.getElementById("suggestions");
+
+let delaiSuggestions;
+let numeroSuggestion = 0;
+
+// Masquer les suggestions
+function masquerSuggestions() {
+    clearTimeout(delaiSuggestions);
+    numeroSuggestion++;
+    zoneSuggestions.hidden = true;
+    zoneSuggestions.replaceChildren();
+}
+
+// Récupérer les suggestions depuis FastAPI
+async function recupererSuggestions() {
+
+    const motCle = recherche.value.trim();
+    const numero = ++numeroSuggestion;
+
+    if (motCle.length < 2) {
+        masquerSuggestions();
+        return;
+    }
+
+    try {
+        const reponse = await fetch(
+            `${API_URL}/suggest?q=${encodeURIComponent(motCle)}`
+        );
+
+        if (!reponse.ok) {
+            throw new Error("Erreur des suggestions");
+        }
+
+        const donnees = await reponse.json();
+
+        if (numero !== numeroSuggestion) {
+            return;
+        }
+
+        zoneSuggestions.replaceChildren();
+
+        donnees.suggestions.forEach(titre => {
+
+            const bouton = document.createElement("button");
+
+            bouton.type = "button";
+            bouton.className = "suggestion";
+            bouton.textContent = titre;
+
+            bouton.addEventListener("click", () => {
+                recherche.value = titre;
+                masquerSuggestions();
+                filtrerLivres();
+            });
+
+            zoneSuggestions.appendChild(bouton);
+        });
+
+        zoneSuggestions.hidden =
+            donnees.suggestions.length === 0;
+
+    } catch (erreur) {
+        if (numero === numeroSuggestion) {
+            console.error(erreur);
+            masquerSuggestions();
+        }
+    }
+}
+
+// Attendre 300 ms après la saisie
+recherche.addEventListener("input", () => {
+    masquerSuggestions();
+
+    if (recherche.value.trim().length >= 2) {
+        delaiSuggestions = setTimeout(
+            recupererSuggestions,
+            300
+        );
+    }
+});
+
+// Masquer les suggestions après une recherche
+document.getElementById("form-recherche")
+    .addEventListener("submit", masquerSuggestions);
+
+// Masquer les suggestions lors de la réinitialisation
+document.getElementById("reinitialiser")
+    .addEventListener("click", masquerSuggestions);
+
+// Fermer les suggestions en cliquant ailleurs
+document.addEventListener("click", evenement => {
+    if (
+        evenement.target !== recherche &&
+        !zoneSuggestions.contains(evenement.target)
+    ) {
+        masquerSuggestions();
+    }
+});
+

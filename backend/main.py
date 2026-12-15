@@ -335,3 +335,64 @@ def rechercher(
         )
 
     return resultat
+
+
+# ==========================================
+# Route d'autocomplétion
+# ==========================================
+
+@app.get("/suggest")
+def suggerer(q: str = ""):
+
+    mot_cle = q.strip()
+
+    # Attendre au moins deux caractères
+    if len(mot_cle) < 2:
+        return {"suggestions": []}
+
+    # MODE TEST : données fictives
+    if MODE_TEST:
+        suggestions = [
+            livre["titre"]
+            for livre in livres
+            if mot_cle.lower() in livre["titre"].lower()
+        ]
+
+        return {"suggestions": suggestions[:5]}
+
+    # MODE RÉEL : Elasticsearch
+    corps_requete = {
+        "size": 5,
+        "_source": ["titre"],
+        "query": {
+            "match_phrase_prefix": {
+                "titre": {
+                    "query": mot_cle
+                }
+            }
+        }
+    }
+
+    try:
+        reponse = httpx.post(
+            f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
+            json=corps_requete,
+            timeout=10.0
+        )
+
+        reponse.raise_for_status()
+        donnees = reponse.json()
+
+        suggestions = [
+            document["_source"]["titre"]
+            for document in donnees["hits"]["hits"]
+        ]
+
+        return {"suggestions": suggestions}
+
+    except httpx.HTTPError as erreur:
+        raise HTTPException(
+            status_code=503,
+            detail="Elasticsearch est indisponible."
+        ) from erreur
+
