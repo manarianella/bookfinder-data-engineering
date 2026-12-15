@@ -510,3 +510,127 @@ def suggerer(q: str = ""):
             status_code=503,
             detail="Elasticsearch est indisponible."
         ) from erreur
+
+
+# ==========================================
+# Route des livres similaires
+# ==========================================
+
+@app.get("/similar")
+def livres_similaires(titre: str):
+
+    titre = titre.strip()
+
+    if not titre:
+        return {"resultats": []}
+
+    # MODE TEST : données fictives
+    if MODE_TEST:
+
+        livre_reference = next(
+            (
+                livre for livre in livres
+                if livre["titre"].lower() == titre.lower()
+            ),
+            None
+        )
+
+        if livre_reference is None:
+            return {"resultats": []}
+
+        resultats = [
+            livre
+            for livre in livres
+            if livre["categorie"] == livre_reference["categorie"]
+            and livre["titre"] != livre_reference["titre"]
+        ]
+
+        return {"resultats": resultats[:5]}
+
+    # MODE RÉEL : Elasticsearch
+    try:
+
+        # Retrouver le livre de référence
+        reponse = httpx.post(
+            f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
+            json={
+                "size": 1,
+                "query": {
+                    "match_phrase": {
+                        "titre": titre
+                    }
+                }
+            },
+            timeout=10.0
+        )
+
+        reponse.raise_for_status()
+
+        documents = reponse.json()["hits"]["hits"]
+
+        if not documents:
+            return {"resultats": []}
+
+        livre_reference = documents[0]
+
+        # Rechercher les livres similaires
+        corps_requete = {
+            "size": 5,
+            "query": {
+                "bool": {
+                    "must": [
+                        {
+                            "more_like_this": {
+                                "fields": [
+                                    "titre",
+                                    "description",
+                                    "categorie"
+                                ],
+                                "like": [
+                                    {
+                                        "_index": ELASTICSEARCH_INDEX,
+                                        "_id": livre_reference["_id"]
+                                    }
+                                ],
+                                "min_term_freq": 1,
+                                "min_doc_freq": 1,
+                                "max_query_terms": 25
+                            }
+                        }
+                    ],
+                    "must_not": [
+                        {
+                            "ids": {
+                                "values": [
+                                    livre_reference["_id"]
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+
+        reponse = httpx.post(
+            f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
+            json=corps_requete,
+            timeout=10.0
+        )
+
+        reponse.raise_for_status()
+
+        donnees = reponse.json()
+
+        resultats = [
+            document["_source"]
+            for document in donnees["hits"]["hits"]
+        ]
+
+        return {"resultats": resultats}
+
+    except httpx.HTTPError as erreur:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Elasticsearch est indisponible."
+        ) from erreur

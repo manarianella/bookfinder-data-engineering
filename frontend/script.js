@@ -125,6 +125,7 @@ function afficherLivres(resultats) {
         tarif.textContent = `${livre.prix.toFixed(2)} £`;
 
         carte.append(couverture, titre, genre, evaluation, tarif);
+        ajouterBoutonSimilaires(carte, livre);
         listeLivres.appendChild(carte);
     });
 }
@@ -337,6 +338,101 @@ function afficherSurlignage(element, texte) {
         }
     });
 }
+
+
+// ==========================================
+// Recommandation de livres similaires
+// ==========================================
+
+async function afficherLivresSimilaires(livre, zone) {
+
+    zone.hidden = false;
+    zone.textContent = "Chargement...";
+
+    try {
+        const reponse = await fetch(
+            `${API_URL}/similar?titre=${encodeURIComponent(livre.titre)}`
+        );
+
+        if (!reponse.ok) {
+            throw new Error("Erreur de récupération");
+        }
+
+        const donnees = await reponse.json();
+
+        zone.replaceChildren();
+
+        const titreSection = document.createElement("h4");
+        titreSection.textContent = "Livres similaires";
+        zone.appendChild(titreSection);
+
+        if (donnees.resultats.length === 0) {
+            const message = document.createElement("p");
+            message.textContent = "Aucun livre similaire trouvé.";
+            zone.appendChild(message);
+            return;
+        }
+
+        donnees.resultats.forEach(similaire => {
+
+            const bloc = document.createElement("div");
+            bloc.className = "livre-similaire";
+
+            const titre = document.createElement("strong");
+            titre.textContent = similaire.titre;
+
+            const categorie = document.createElement("p");
+            categorie.textContent = similaire.categorie;
+
+            const prix = document.createElement("p");
+            prix.textContent = typeof similaire.prix === "number"
+                ? `${similaire.prix.toFixed(2)} £`
+                : "Prix indisponible";
+
+            bloc.appendChild(titre);
+            bloc.appendChild(categorie);
+            bloc.appendChild(prix);
+
+            zone.appendChild(bloc);
+        });
+
+    } catch (erreur) {
+        console.error(erreur);
+        zone.textContent =
+            "Impossible de récupérer les livres similaires.";
+    }
+}
+
+function ajouterBoutonSimilaires(carte, livre) {
+
+    const bouton = document.createElement("button");
+
+    bouton.type = "button";
+    bouton.className = "bouton-similaires";
+    bouton.textContent = "Voir les livres similaires";
+
+    const zone = document.createElement("div");
+
+    zone.className = "zone-similaires";
+    zone.hidden = true;
+
+    bouton.addEventListener("click", async () => {
+
+        if (!zone.hidden) {
+            zone.hidden = true;
+            bouton.textContent = "Voir les livres similaires";
+            return;
+        }
+
+        bouton.textContent = "Masquer les livres similaires";
+
+        await afficherLivresSimilaires(livre, zone);
+    });
+
+    carte.appendChild(bouton);
+    carte.appendChild(zone);
+}
+
 
 
 
