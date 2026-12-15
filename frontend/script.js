@@ -14,6 +14,7 @@ const reinitialiser = document.getElementById("reinitialiser");
 
 // Récupérer les livres depuis FastAPI
 
+
 async function recupererLivres(
     motCle = "",
     categorieChoisie = "",
@@ -38,27 +39,49 @@ async function recupererLivres(
         throw new Error("Erreur de communication avec l'API");
     }
 
-    const donnees = await reponse.json();
-
-    return donnees.resultats;
+    return await reponse.json();
 }
 
 
-// Charger les catégories
+// Liste de toutes les catégories du catalogue
+let toutesCategories = [];
+
 async function chargerCategories() {
-    const livres = await recupererLivres();
+    const donnees = await recupererLivres();
 
-    const categories = [...new Set(
-        livres.map(livre => livre.categorie)
-    )].sort();
+    toutesCategories = Object.keys(donnees.categories).sort();
 
-    categories.forEach(nom => {
+    actualiserCategories(donnees.categories);
+}
+
+// Afficher les catégories avec leurs compteurs
+function actualiserCategories(compteurs) {
+    const selection = categorie.value;
+
+    categorie.replaceChildren();
+
+    const total = Object.values(compteurs).reduce(
+        (somme, nombre) => somme + nombre, 0
+    );
+
+    const optionToutes = document.createElement("option");
+    optionToutes.value = "";
+    optionToutes.textContent = `Toutes les catégories (${total})`;
+
+    categorie.appendChild(optionToutes);
+
+    toutesCategories.forEach(nom => {
         const option = document.createElement("option");
+
         option.value = nom;
-        option.textContent = nom;
+        option.textContent = `${nom} (${compteurs[nom] || 0})`;
+
         categorie.appendChild(option);
     });
+
+    categorie.value = selection;
 }
+
 
 // Afficher les résultats
 function afficherLivres(resultats) {
@@ -107,13 +130,14 @@ function afficherLivres(resultats) {
 let numeroRecherche = 0;
 
 
+
 async function filtrerLivres() {
     const numero = ++numeroRecherche;
 
     try {
         nombreResultats.textContent = "Chargement...";
 
-        const resultats = await recupererLivres(
+        const donnees = await recupererLivres(
             recherche.value.trim(),
             categorie.value,
             prix.value,
@@ -121,7 +145,9 @@ async function filtrerLivres() {
         );
 
         if (numero === numeroRecherche) {
-            afficherLivres(resultats);
+            afficherLivres(donnees.resultats);
+
+            actualiserCategories(donnees.categories);
         }
 
     } catch (erreur) {
@@ -135,6 +161,7 @@ async function filtrerLivres() {
             "Impossible de récupérer les livres.";
     }
 }
+
 
 
 // Bouton de recherche

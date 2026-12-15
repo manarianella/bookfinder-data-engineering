@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Query
+from collections import Counter
 
 # Configuration Elasticsearch
 ELASTICSEARCH_URL = os.getenv(
@@ -96,19 +97,14 @@ def rechercher(
 ):
     mot_cle = q.strip()
 
-    # Mode test : données fictives
+    # MODE TEST : données fictives
     if MODE_TEST:
-        resultats = []
+        livres_filtres = []
 
         for livre in livres:
             texte_valide = (
                 mot_cle.lower() in livre["titre"].lower()
                 or mot_cle.lower() in livre["categorie"].lower()
-            )
-
-            categorie_valide = (
-                not categorie
-                or livre["categorie"] == categorie
             )
 
             prix_valide = (
@@ -118,20 +114,28 @@ def rechercher(
 
             note_valide = livre["note"] >= note_min
 
-            if (
-                texte_valide
-                and categorie_valide
-                and prix_valide
-                and note_valide
-            ):
-                resultats.append(livre)
+            if texte_valide and prix_valide and note_valide:
+                livres_filtres.append(livre)
+
+        # Compteurs par catégorie
+        compteurs = Counter(
+            livre["categorie"]
+            for livre in livres_filtres
+        )
+
+        # Filtrer par catégorie
+        resultats = [
+            livre for livre in livres_filtres
+            if not categorie or livre["categorie"] == categorie
+        ]
 
         return {
             "total": len(resultats),
-            "resultats": resultats
+            "resultats": resultats,
+            "categories": dict(compteurs)
         }
 
-    # Recherche Elasticsearch
+    # MODE RÉEL : Elasticsearch
     if mot_cle:
         recherche_texte = {
             "multi_match": {
@@ -146,13 +150,8 @@ def rechercher(
     else:
         recherche_texte = {"match_all": {}}
 
-    # Construction des filtres Elasticsearch
+    # Filtres numériques
     filtres = []
-
-    if categorie:
-        filtres.append({
-            "term": {"categorie.keyword": categorie}
-        })
 
     if prix_max is not None:
         filtres.append({
@@ -164,6 +163,7 @@ def rechercher(
             "range": {"note": {"gte": note_min}}
         })
 
+    # Requête Elasticsearch
     requete = {
         "bool": {
             "must": [recherche_texte],
@@ -171,14 +171,31 @@ def rechercher(
         }
     }
 
+    # Agrégations par catégorie
+    corps_requete = {
+        "query": requete,
+        "size": 1000,
+        "track_total_hits": True,
+        "aggs": {
+            "categories": {
+                "terms": {
+                    "field": "categorie.keyword",
+                    "size": 100
+                }
+            }
+        }
+    }
+
+    # Filtrer les résultats sans modifier les compteurs
+    if categorie:
+        corps_requete["post_filter"] = {
+            "term": {"categorie.keyword": categorie}
+        }
+
     try:
         reponse = httpx.post(
             f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
-            json={
-                "query": requete,
-                "size": 1000,
-                "track_total_hits": True
-            },
+            json=corps_requete,
             timeout=10.0
         )
 
@@ -190,9 +207,15 @@ def rechercher(
             for document in donnees["hits"]["hits"]
         ]
 
+        compteurs = {
+            element["key"]: element["doc_count"]
+            for element in donnees["aggregations"]["categories"]["buckets"]
+        }
+
         return {
             "total": donnees["hits"]["total"]["value"],
-            "resultats": resultats
+            "resultats": resultats,
+            "categories": compteurs
         }
 
     except httpx.HTTPError as erreur:
@@ -200,3 +223,5 @@ def rechercher(
             status_code=503,
             detail="Elasticsearch est indisponible."
         ) from erreur
+
+
