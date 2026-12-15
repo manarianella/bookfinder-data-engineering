@@ -1,6 +1,22 @@
+import os
+import httpx
+from fastapi import HTTPException
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+# Configuration Elasticsearch
+ELASTICSEARCH_URL = os.getenv(
+    "ELASTICSEARCH_URL",
+    "http://localhost:9200"
+)
+
+ELASTICSEARCH_INDEX = os.getenv(
+    "ELASTICSEARCH_INDEX",
+    "books"
+)
+
+MODE_TEST = os.getenv("MODE_TEST", "true").lower() == "true"
 
 # Création de notre API
 app = FastAPI(
@@ -68,17 +84,65 @@ def accueil():
 
 
 # Route de recherche des livres
+
 @app.get("/search")
 def rechercher(q: str = ""):
-    mot_cle = q.strip().lower()
+    mot_cle = q.strip()
 
-    resultats = [
-        livre for livre in livres
-        if mot_cle in livre["titre"].lower()
-        or mot_cle in livre["categorie"].lower()
-    ]
+    # Mode test : données fictives
+    if MODE_TEST:
+        resultats = [
+            livre for livre in livres
+            if mot_cle.lower() in livre["titre"].lower()
+            or mot_cle.lower() in livre["categorie"].lower()
+        ]
 
-    return {
-        "total": len(resultats),
-        "resultats": resultats
-    }
+        return {
+            "total": len(resultats),
+            "resultats": resultats
+        }
+
+    # Mode réel : recherche Elasticsearch
+    if mot_cle:
+        requete = {
+            "multi_match": {
+                "query": mot_cle,
+                "fields": [
+                    "titre^3",
+                    "description",
+                    "categorie"
+                ]
+            }
+        }
+    else:
+        requete = {"match_all": {}}
+
+    try:
+        reponse = httpx.post(
+            f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
+            json={
+                "query": requete,
+                "size": 1000,
+                "track_total_hits": True
+            },
+            timeout=10.0
+        )
+
+        reponse.raise_for_status()
+        donnees = reponse.json()
+
+        resultats = [
+            document["_source"]
+            for document in donnees["hits"]["hits"]
+        ]
+
+        return {
+            "total": donnees["hits"]["total"]["value"],
+            "resultats": resultats
+        }
+
+    except httpx.HTTPError as erreur:
+        raise HTTPException(
+            status_code=503,
+            detail="Elasticsearch est indisponible."
+        ) from erreur
