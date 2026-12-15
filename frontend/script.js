@@ -105,8 +105,11 @@ function afficherLivres(resultats) {
         couverture.textContent = "📖";
 
         const titre = document.createElement("h3");
-        titre.textContent = livre.titre;
-
+        if (livre.highlight?.titre?.length > 0) {
+            afficherSurlignage(titre, livre.highlight.titre[0]);
+        } else {
+            titre.textContent = livre.titre;
+        }
         const genre = document.createElement("p");
         genre.className = "categorie";
         genre.textContent = livre.categorie;
@@ -304,4 +307,36 @@ document.addEventListener("click", evenement => {
         masquerSuggestions();
     }
 });
+
+
+function afficherSurlignage(element, texte) {
+    const morceaux = texte.split(/(<mark>|<\/mark>)/g);
+
+    let surligner = false;
+
+    element.replaceChildren();
+
+    morceaux.forEach(morceau => {
+        if (morceau === "<mark>") {
+            surligner = true;
+        } else if (morceau === "</mark>") {
+            surligner = false;
+        } else {
+            const decodeur = document.createElement("textarea");
+            decodeur.innerHTML = morceau;
+
+            if (surligner) {
+                const mark = document.createElement("mark");
+                mark.textContent = decodeur.value;
+                element.appendChild(mark);
+            } else {
+                element.appendChild(
+                    document.createTextNode(decodeur.value)
+                );
+            }
+        }
+    });
+}
+
+
 

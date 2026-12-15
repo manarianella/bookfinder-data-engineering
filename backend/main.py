@@ -2,13 +2,17 @@
 import os
 import json
 import hashlib
+import re
+import html
+
 from collections import Counter
+from difflib import SequenceMatcher
 
 import httpx
 import redis
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from difflib import SequenceMatcher
 
 
 # ==========================================
@@ -58,7 +62,6 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Autoriser notre interface à communiquer avec l'API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -115,6 +118,56 @@ livres = [
 
 
 # ==========================================
+# Tolérance aux fautes en mode test
+# ==========================================
+
+def correspondance_texte(recherche, texte):
+
+    recherche = recherche.lower().strip()
+    texte = texte.lower()
+
+    if recherche in texte:
+        return True
+
+    if len(recherche) < 3:
+        return False
+
+    for mot in texte.split():
+
+        similarite = SequenceMatcher(
+            None, recherche, mot
+        ).ratio()
+
+        if similarite >= 0.75:
+            return True
+
+    return False
+
+
+# ==========================================
+# Surlignage en mode test
+# ==========================================
+
+def surligner_texte(texte, mot_cle):
+
+    if not mot_cle:
+        return html.escape(texte)
+
+    morceaux = re.split(
+        f"({re.escape(mot_cle)})",
+        texte,
+        flags=re.IGNORECASE
+    )
+
+    return "".join(
+        f"<mark>{html.escape(morceau)}</mark>"
+        if i % 2 == 1
+        else html.escape(morceau)
+        for i, morceau in enumerate(morceaux)
+    )
+
+
+# ==========================================
 # Route d'accueil
 # ==========================================
 
@@ -129,26 +182,6 @@ def accueil():
 # Route de recherche
 # ==========================================
 
-def correspondance_texte(recherche, texte):
-    recherche = recherche.lower().strip()
-    texte = texte.lower()
-
-    if recherche in texte:
-        return True
-
-    if len(recherche) < 3:
-        return False
-
-    for mot in texte.split():
-        similarite = SequenceMatcher(
-            None, recherche, mot
-        ).ratio()
-
-        if similarite >= 0.75:
-            return True
-
-    return False
-
 @app.get("/search")
 def rechercher(
     q: str = "",
@@ -156,6 +189,7 @@ def rechercher(
     prix_max: float | None = Query(default=None, ge=0),
     note_min: int = Query(default=0, ge=0, le=5)
 ):
+
     mot_cle = q.strip()
 
     # Créer une clé unique pour chaque recherche
@@ -172,9 +206,9 @@ def rechercher(
         json.dumps(parametres, sort_keys=True).encode()
     ).hexdigest()
 
-    cle_cache = f"bookfinder:search:v2:{empreinte}"
+    cle_cache = f"bookfinder:search:v3:{empreinte}"
 
-    # Vérifier si la recherche existe déjà dans Redis
+    # Vérifier si la recherche existe dans Redis
     try:
         resultat_cache = cache.get(cle_cache)
 
@@ -192,13 +226,18 @@ def rechercher(
     # ======================================
 
     if MODE_TEST:
+
         livres_filtres = []
 
         for livre in livres:
 
             texte_valide = (
-                correspondance_texte(mot_cle, livre["titre"])
-                or correspondance_texte(mot_cle, livre["categorie"])
+                correspondance_texte(
+                    mot_cle, livre["titre"]
+                )
+                or correspondance_texte(
+                    mot_cle, livre["categorie"]
+                )
             )
 
             prix_valide = (
@@ -206,7 +245,9 @@ def rechercher(
                 or livre["prix"] <= prix_max
             )
 
-            note_valide = livre["note"] >= note_min
+            note_valide = (
+                livre["note"] >= note_min
+            )
 
             if texte_valide and prix_valide and note_valide:
                 livres_filtres.append(livre)
@@ -218,8 +259,20 @@ def rechercher(
         )
 
         # Appliquer le filtre de catégorie
+        # et ajouter le surlignage
         resultats = [
-            livre for livre in livres_filtres
+            {
+                **livre,
+                "highlight": {
+                    "titre": [
+                        surligner_texte(
+                            livre["titre"],
+                            mot_cle
+                        )
+                    ]
+                }
+            }
+            for livre in livres_filtres
             if not categorie or livre["categorie"] == categorie
         ]
 
@@ -235,8 +288,10 @@ def rechercher(
 
     else:
 
-        # Recherche plein texte
+        # Recherche plein texte avec tolérance
+        # aux fautes de frappe
         if mot_cle:
+
             recherche_texte = {
                 "multi_match": {
                     "query": mot_cle,
@@ -250,7 +305,9 @@ def rechercher(
             }
 
         else:
-            recherche_texte = {"match_all": {}}
+            recherche_texte = {
+                "match_all": {}
+            }
 
         # Construction des filtres numériques
         filtres = []
@@ -281,8 +338,25 @@ def rechercher(
                     "filter": filtres
                 }
             },
+
             "size": 1000,
+
             "track_total_hits": True,
+
+            # Surlignage des mots recherchés
+            "highlight": {
+                "pre_tags": ["<mark>"],
+                "post_tags": ["</mark>"],
+                "encoder": "html",
+                "fields": {
+                    "titre": {
+                        "number_of_fragments": 0
+                    },
+                    "description": {}
+                }
+            },
+
+            # Compteurs par catégorie
             "aggs": {
                 "categories": {
                     "terms": {
@@ -293,7 +367,8 @@ def rechercher(
             }
         }
 
-        # Filtrer par catégorie sans modifier les compteurs
+        # Filtrer par catégorie sans modifier
+        # les compteurs des autres catégories
         if categorie:
             corps_requete["post_filter"] = {
                 "term": {
@@ -303,6 +378,7 @@ def rechercher(
 
         # Envoyer la requête à Elasticsearch
         try:
+
             reponse = httpx.post(
                 f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
                 json=corps_requete,
@@ -310,11 +386,17 @@ def rechercher(
             )
 
             reponse.raise_for_status()
+
             donnees = reponse.json()
 
-            # Récupérer les livres
+            # Récupérer les livres et leur surlignage
             resultats = [
-                document["_source"]
+                {
+                    **document["_source"],
+                    "highlight": document.get(
+                        "highlight", {}
+                    )
+                }
                 for document in donnees["hits"]["hits"]
             ]
 
@@ -332,6 +414,7 @@ def rechercher(
             }
 
         except httpx.HTTPError as erreur:
+
             raise HTTPException(
                 status_code=503,
                 detail="Elasticsearch est indisponible."
@@ -342,6 +425,7 @@ def rechercher(
     # ======================================
 
     try:
+
         cache.setex(
             cle_cache,
             CACHE_TTL,
@@ -351,6 +435,7 @@ def rechercher(
         print("CACHE STORE", cle_cache, flush=True)
 
     except redis.RedisError:
+
         print(
             "Impossible de sauvegarder le cache",
             flush=True
@@ -374,13 +459,16 @@ def suggerer(q: str = ""):
 
     # MODE TEST : données fictives
     if MODE_TEST:
+
         suggestions = [
             livre["titre"]
             for livre in livres
             if mot_cle.lower() in livre["titre"].lower()
         ]
 
-        return {"suggestions": suggestions[:5]}
+        return {
+            "suggestions": suggestions[:5]
+        }
 
     # MODE RÉEL : Elasticsearch
     corps_requete = {
@@ -396,6 +484,7 @@ def suggerer(q: str = ""):
     }
 
     try:
+
         reponse = httpx.post(
             f"{ELASTICSEARCH_URL}/{ELASTICSEARCH_INDEX}/_search",
             json=corps_requete,
@@ -403,6 +492,7 @@ def suggerer(q: str = ""):
         )
 
         reponse.raise_for_status()
+
         donnees = reponse.json()
 
         suggestions = [
@@ -410,11 +500,13 @@ def suggerer(q: str = ""):
             for document in donnees["hits"]["hits"]
         ]
 
-        return {"suggestions": suggestions}
+        return {
+            "suggestions": suggestions
+        }
 
     except httpx.HTTPError as erreur:
+
         raise HTTPException(
             status_code=503,
             detail="Elasticsearch est indisponible."
         ) from erreur
-

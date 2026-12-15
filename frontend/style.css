@@ -284,3 +284,12 @@ footer p {
 .suggestion:last-child {
     border-bottom: none;
 }
+
+/* Surlignage des mots recherchés */
+
+mark {
+    background-color: #ffe38a;
+    color: #244638;
+    padding: 1px 3px;
+    border-radius: 3px;
+}
