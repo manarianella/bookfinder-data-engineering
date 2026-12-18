@@ -1,3 +1,4 @@
 .venv/
 scraper/livres.json
 scraper/livres.json
+__pycache__/
