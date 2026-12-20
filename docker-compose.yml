@@ -48,13 +48,30 @@ services:
       redis:
         condition: service_started
 
-  # Interface d'Anella
+   # Interface d'Anella
   frontend:
     build: ./frontend
     ports:
       - "8000:80"
     depends_on:
       - api
+
+  # Scraper : collecte incrémentale puis indexation, puis s'arrête
+  scraper:
+    build:
+      context: .
+      dockerfile: scraper/Dockerfile
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - REDIS_URL=redis://redis:6379/0
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+    depends_on:
+      mongo:
+        condition: service_started
+      redis:
+        condition: service_started
+      elasticsearch:
+        condition: service_healthy
 
 volumes:
   mongo_data:
