@@ -3,10 +3,15 @@ import os
 import re
 from datetime import datetime, timezone
 
+import redis
 from pymongo import MongoClient
 from scrapy.exceptions import DropItem
 
 logger = logging.getLogger(__name__)
+logging.getLogger("pymongo").setLevel(logging.WARNING)
+
+# Même nom que dans le spider : l'ensemble Redis des URLs déjà enregistrées
+CLE_URLS_VUES = "bookfinder:urls_vues"
 
 # ============================================================
 # 1) NETTOYAGE
@@ -97,7 +102,7 @@ class NettoyagePipeline:
 
 
 # ============================================================
-# 2) STOCKAGE DANS MONGODB
+# 2) STOCKAGE DANS MONGODB (+ mémorisation de l'URL dans Redis)
 # ============================================================
 
 class MongoPipeline:
@@ -114,6 +119,9 @@ class MongoPipeline:
         # Index UNIQUE sur l'UPC : Mongo refuse physiquement deux livres avec le même UPC
         self.bruts.create_index("upc", unique=True)
         self.livres.create_index("upc", unique=True)
+
+        # Redis : pour noter les URLs des livres bien enregistrés
+        self.redis = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
 
         self.nouveaux = 0
         self.mis_a_jour = 0
@@ -142,6 +150,9 @@ class MongoPipeline:
             self.nouveaux += 1
         else:
             self.mis_a_jour += 1
+
+        # Le livre est bien en base : on note son URL dans Redis pour ne plus la retélécharger
+        self.redis.sadd(CLE_URLS_VUES, nettoye["url"])
         return item
 
     def close_spider(self, spider=None):

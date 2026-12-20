@@ -8,11 +8,14 @@ services:
     volumes:
       - mongo_data:/data/db
 
-  # Redis : cache des recherches (Anella) + URLs déjà vues (scraper)
+  # Redis : cache des recherches (API) + URLs déjà vues (scraper)
   redis:
     image: redis:7-alpine
+    command: redis-server --appendonly yes   # sauvegarde sur disque
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data
 
   # Elasticsearch : rend les livres cherchables
   elasticsearch:
@@ -56,3 +59,4 @@ services:
 volumes:
   mongo_data:
   es_data:
+  redis_data:

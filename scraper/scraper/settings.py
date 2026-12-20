@@ -90,3 +90,10 @@ FEED_EXPORT_ENCODING = "utf-8"
 FEED_MODE = "create"
 
 TELNETCONSOLE_ENABLED = False
+
+# Erreurs temporaires (429 trop de requêtes, 500, 503, timeout) : on réessaie 3 fois
+RETRY_ENABLED = True
+RETRY_TIMES = 3
+
+# Ralentit automatiquement si le site répond lentement (évite de se faire bloquer)
+AUTOTHROTTLE_ENABLED = True
