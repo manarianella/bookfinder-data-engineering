@@ -3,5 +3,6 @@ name = "bookfinder-data-engineering"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "pymongo>=4.20.3",
     "scrapy>=2.20.0",
 ]

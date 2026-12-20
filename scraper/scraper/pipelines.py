@@ -1,5 +1,16 @@
+import logging
+import os
 import re
 from datetime import datetime, timezone
+
+from pymongo import MongoClient
+from scrapy.exceptions import DropItem
+
+logger = logging.getLogger(__name__)
+
+# ============================================================
+# 1) NETTOYAGE
+# ============================================================
 
 # La note est écrite en anglais dans la classe CSS : on la convertit en chiffre
 NOTES = {"One": 1, "Two": 2, "Three": 3, "Four": 4, "Five": 5}
@@ -13,9 +24,9 @@ def nettoyer_texte(texte):
     if texte is None:
         return None
     texte = texte.replace("\xa0", " ")
-    texte = re.sub(r"\s+", " ", texte)   # plusieurs espaces ou \n  ->  un seul espace
+    texte = re.sub(r"\s+", " ", texte)
     texte = texte.strip()
-    return texte or None                 # chaîne vide -> None
+    return texte or None
 
 
 def nettoyer_prix(prix):
@@ -34,7 +45,7 @@ def nettoyer_note(classe):
 
 
 def nettoyer_stock(disponibilite):
-    """'\\n   In stock (19 available)\\n' -> 19"""
+    """'In stock (19 available)' -> 19"""
     texte = nettoyer_texte(disponibilite) or ""
     nombre = re.search(r"\((\d+) available\)", texte)
     return int(nombre.group(1)) if nombre else 0
@@ -46,9 +57,6 @@ def nettoyer_description(description):
     if texte is None:
         return None
     texte = re.sub(r"\s*\.\.\.more$", "", texte)
-
-    # Le site colle un extrait coupé AVANT le texte complet.
-    # Si le début du texte réapparaît plus loin, on ne garde que la 2e version (la complète).
     debut = texte[:50]
     if len(texte) > 100:
         position = texte.find(debut, 1)
@@ -86,3 +94,59 @@ class NettoyagePipeline:
         }
 
         return {"brut": brut, "nettoye": nettoye}
+
+
+# ============================================================
+# 2) STOCKAGE DANS MONGODB
+# ============================================================
+
+class MongoPipeline:
+    """Enregistre chaque livre dans MongoDB : version brute + version nettoyée, sans doublon."""
+
+    def open_spider(self, spider=None):
+        # Adresse de Mongo : variable d'environnement, sinon localhost (scraper lancé depuis ton PC)
+        self.client = MongoClient(os.getenv("MONGO_URI", "mongodb://localhost:27017"))
+        base = self.client[os.getenv("MONGO_DB", "bookfinder")]
+
+        self.bruts = base["livres_bruts"]   # ce que le site affichait, tel quel
+        self.livres = base["livres"]        # la version nettoyée (celle qu'on indexera)
+
+        # Index UNIQUE sur l'UPC : Mongo refuse physiquement deux livres avec le même UPC
+        self.bruts.create_index("upc", unique=True)
+        self.livres.create_index("upc", unique=True)
+
+        self.nouveaux = 0
+        self.mis_a_jour = 0
+
+    def process_item(self, item, spider=None):
+        brut = item["brut"]
+        nettoye = item["nettoye"]
+        upc = nettoye.get("upc")
+
+        # Sans UPC, impossible de dédoublonner : on refuse le livre au lieu de l'insérer
+        if not upc:
+            raise DropItem(f"Livre sans UPC ignoré : {brut.get('url')}")
+
+        # upsert=True : "mets à jour si l'UPC existe, sinon crée-le"
+        self.bruts.update_one({"upc": upc}, {"$set": brut}, upsert=True)
+        resultat = self.livres.update_one(
+            {"upc": upc},
+            {
+                "$set": nettoye,
+                "$setOnInsert": {"premiere_collecte": nettoye["date_collecte"]},
+            },
+            upsert=True,
+        )
+
+        if resultat.upserted_id is not None:
+            self.nouveaux += 1
+        else:
+            self.mis_a_jour += 1
+        return item
+
+    def close_spider(self, spider=None):
+        logger.info(
+            "Mongo : %d nouveaux livres, %d mis à jour, %d livres au total",
+            self.nouveaux, self.mis_a_jour, self.livres.count_documents({}),
+        )
+        self.client.close()
