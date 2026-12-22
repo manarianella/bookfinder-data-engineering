@@ -248,3 +248,100 @@ footer p {
     justify-content: center;
     font-size: 65px;
 }
+
+/* Suggestions de recherche */
+
+.suggestions {
+    background-color: white;
+    border: 1px solid #d5ddd6;
+    border-radius: 8px;
+    margin-top: 8px;
+    overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.suggestions[hidden] {
+    display: none;
+}
+
+.suggestion {
+    display: block;
+    width: 100%;
+    padding: 14px 18px;
+    background-color: white;
+    color: #244638;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid #eeeeee;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+.suggestion:hover {
+    background-color: #e8eee8;
+}
+
+.suggestion:last-child {
+    border-bottom: none;
+}
+
+/* Surlignage des mots recherchés */
+
+mark {
+    background-color: #ffe38a;
+    color: #244638;
+    padding: 1px 3px;
+    border-radius: 3px;
+}
+
+
+/* Recommandation de livres similaires */
+
+.bouton-similaires {
+    width: 100%;
+    margin-top: 12px;
+    padding: 10px;
+    background-color: #e8eee8;
+    color: #244638;
+    border: 1px solid #d5ddd6;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.bouton-similaires:hover {
+    background-color: #244638;
+    color: white;
+}
+
+.zone-similaires {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #d5ddd6;
+}
+
+.zone-similaires[hidden] {
+    display: none;
+}
+
+.zone-similaires h4 {
+    color: #244638;
+    margin-bottom: 10px;
+}
+
+.livre-similaire {
+    background-color: #f3f4ef;
+    border-radius: 6px;
+    padding: 10px;
+    margin-bottom: 8px;
+    font-size: 13px;
+}
+
+.livre-similaire strong {
+    color: #244638;
+}
+
+.livre-similaire p {
+    margin: 5px 0;
+}
+
