@@ -102,7 +102,22 @@ function afficherLivres(resultats) {
 
         const couverture = document.createElement("div");
         couverture.className = "couverture";
-        couverture.textContent = "📖";
+
+        if (livre.image) {
+            const image = document.createElement("img");
+
+            image.src = livre.image;
+            image.alt = `Couverture de ${livre.titre}`;
+            image.loading = "lazy";
+
+            image.addEventListener("error", () => {
+                couverture.textContent = "📖";
+            });
+
+            couverture.appendChild(image);
+        } else {
+            couverture.textContent = "📖";
+        }
 
         const titre = document.createElement("h3");
         if (livre.highlight?.titre?.length > 0) {

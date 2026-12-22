@@ -345,3 +345,17 @@ mark {
     margin: 5px 0;
 }
 
+/* Véritables couvertures des livres */
+
+.couverture {
+    height: 230px;
+    background-color: #f2f0e9;
+    overflow: hidden;
+}
+
+.couverture img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+}
