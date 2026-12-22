@@ -1,8 +1,5 @@
 .venv/
-scraper/livres.json
-scraper/livres.json
-
 __pycache__/
 *.pyc
-.venv/
 .env
+scraper/livres.json

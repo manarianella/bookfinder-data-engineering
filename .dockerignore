@@ -1,0 +1,6 @@
+.venv
+.git
+backend
+frontend
+**/__pycache__
+scraper/livres.json
